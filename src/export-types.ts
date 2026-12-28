@@ -12,16 +12,19 @@ export interface ViewExportLimits {
   maxWidth: number;
   maxHeight: number;
   maxPixels: number;
+  maxLivePixels?: number;
 }
 
+export type LivePreview = { live: true; element: HTMLElement; width: number; height: number };
+
 export interface ExportPDFInput {
-  snapshot: ViewExportSnapshot;
+  snapshot: ViewExportSnapshot | LivePreview;
   filename: string;
   pageSize?: 'a4' | 'letter';
 }
 
 export interface ExportLongImageInput {
-  snapshot: ViewExportSnapshot;
+  snapshot: ViewExportSnapshot | LivePreview;
   filename: string;
 }
 
@@ -39,12 +42,14 @@ export interface ViewExportOptions {
 export type ViewExportResult = { status: 'saved' | 'cancelled' };
 
 export interface ExportPDFAPI {
+  livePreview?: true;
   version: 1;
   limits: ViewExportLimits;
   exportPDF(input: ExportPDFInput, options?: ViewExportOptions): Promise<ViewExportResult>;
 }
 
 export interface ExportLongImageAPI {
+  livePreview?: true;
   version: 1;
   limits: ViewExportLimits;
   exportLongImage(input: ExportLongImageInput, options?: ViewExportOptions): Promise<ViewExportResult>;

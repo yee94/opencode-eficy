@@ -153,6 +153,21 @@ function readyPreview() {
   return { ...app, frame, send, finishSnapshot };
 }
 
+it.each(['pdf','png'])('sends the live %s preview without HTML to a native WebView host', async format => {
+  const app = readyPreview();
+  const save = vi.fn(async () => ({ status: 'saved' as const }));
+  const common = { version: 1 as const, livePreview: true as const, limits: { ...limits, maxLivePixels: 16777216 } };
+  if (format === 'pdf') app.setCapability({ status: 'active', generation: 1, value: { ...common, exportPDF: save } });
+  else app.setImageCapability({ status: 'active', generation: 1, value: { ...common, exportLongImage: save } });
+  app.root.querySelector<HTMLButtonElement>('.eficy-export-choices button:not([hidden])')!.click();
+  const request = app.send.mock.calls.find(([message]) => message.type === 'snapshot')![0];
+  expect(request.live).toBe(true);
+  const live = { live: true, width: 600, height: 1200 };
+  app.receive('snapshot-result', { requestId: request.requestId, revision: 1, snapshot: live });
+  await vi.waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ snapshot: { ...live, element: app.frame } }), expect.anything()));
+  expect(app.send.mock.calls.at(-1)![0].type).toBe('restore-scroll');
+});
+
 it.each([true, false])('saves runtime HTML through the system API without capturing a snapshot (%s)', async saved => {
   const app = readyPreview();
   context.system.save.mockResolvedValue(saved);

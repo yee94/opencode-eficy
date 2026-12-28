@@ -1,5 +1,11 @@
 # @eficy/opencode2-plugin
 
+## 0.5.11
+
+### Patch Changes
+
+- 支持在新版 Yuri 中直接从当前预览导出 PNG 长图和 PDF，解决跨域图片导致整份报告导出失败的问题。导出后恢复阅读位置，旧版客户端保留原有导出方式。
+
 ## 0.5.10
 
 ### Patch Changes

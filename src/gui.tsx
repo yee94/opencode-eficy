@@ -179,22 +179,30 @@ function Preview(props: PanelProps & { version: string; theme: 'light' | 'dark' 
         if (capability.status !== 'active' || capability.value.version !== 1) {
           throw Object.assign(new Error('Export is no longer available.'), { code: 'EXPORT_UNSUPPORTED' });
         }
-        const snapshot = await capture();
-        signal.throwIfAborted();
-        const latest = read();
-        if (latest.status !== 'active' || latest.generation !== capability.generation || latest.value !== capability.value) {
-          throw new DOMException('Export is no longer available.', 'AbortError');
-        }
-        const client = latest.value;
-        const limits = client.limits;
-        if (snapshot.width > limits.maxWidth || snapshot.height > limits.maxHeight || snapshot.width * snapshot.height > limits.maxPixels
-          || new TextEncoder().encode(snapshot.html).byteLength > limits.maxHTMLBytes) {
-          throw Object.assign(new Error('The report exceeds this device’s export limits.'), { code: 'EXPORT_TOO_LARGE' });
-        }
-        const options = { signal, onProgress: progress };
-        if (format === 'pdf' && 'exportPDF' in client) return client.exportPDF({ snapshot, filename, pageSize: 'a4' }, options);
-        if (format === 'png' && 'exportLongImage' in client) return client.exportLongImage({ snapshot, filename }, options);
-        throw Object.assign(new Error('This export format is unavailable.'), { code: 'EXPORT_UNSUPPORTED' });
+        const live = capability.value.livePreview ? await current.measure(progress, signal) : undefined;
+        try {
+          const snapshot = live?.snapshot ?? await capture();
+          if (live) signal = AbortSignal.any([signal, live.signal]);
+          signal.throwIfAborted();
+          const latest = read();
+          if (latest.status !== 'active' || latest.generation !== capability.generation || latest.value !== capability.value) {
+            throw new DOMException('Export is no longer available.', 'AbortError');
+          }
+          const client = latest.value;
+          const limits = client.limits;
+          const maxPixels = live ? limits.maxLivePixels ?? limits.maxPixels : limits.maxPixels;
+          if (snapshot.width > limits.maxWidth || snapshot.height > limits.maxHeight || snapshot.width * snapshot.height > maxPixels
+            || ('html' in snapshot && new TextEncoder().encode(snapshot.html).byteLength > limits.maxHTMLBytes)) {
+            throw Object.assign(new Error('The report exceeds this device’s export limits.'), { code: 'EXPORT_TOO_LARGE' });
+          }
+          const options = { signal, onProgress: (event: Parameters<typeof progress>[0]) => {
+            if (event.stage === 'encoding' || event.stage === 'saving') live?.restore();
+            progress(event);
+          } };
+          if (format === 'pdf' && 'exportPDF' in client) return await client.exportPDF({ snapshot, filename, pageSize: 'a4' }, options);
+          if (format === 'png' && 'exportLongImage' in client) return await client.exportLongImage({ snapshot, filename }, options);
+          throw Object.assign(new Error('This export format is unavailable.'), { code: 'EXPORT_UNSUPPORTED' });
+        } finally { live?.restore(); }
       } });
       onCleanup(() => toolbar.dispose());
       const hosted = actions.status === 'active' && actions.value.version === 1;

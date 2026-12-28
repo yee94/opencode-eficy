@@ -9,13 +9,13 @@ Eficy 为 OpenCode 2 和 DeepSeek Harness 提供 `.eficy` 单文件交互预览�
 
 ## 安装
 
-将 `@eficy/opencode2-plugin@0.5.10` 加入连接服务的全局 `opencode.jsonc`，保留已有配置：
+将 `@eficy/opencode2-plugin@0.5.11` 加入连接服务的全局 `opencode.jsonc`，保留已有配置：
 
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "@eficy/opencode2-plugin@0.5.10"
+    "@eficy/opencode2-plugin@0.5.11"
   ]
 }
 ```
@@ -40,9 +40,9 @@ Eficy 为 OpenCode 2 和 DeepSeek Harness 提供 `.eficy` 单文件交互预览�
 
 「导出 HTML」通过 SDK 的 `ctx.system.save` 保存可独立运行的交互单文件：桌面端弹出保存框，网页端下载。文件包含当前预览源码、Eficy/React 运行时、编译器和启动逻辑，打开即可使用 Signals、输入绑定和筛选交互，无需 OpenCode 宿主。预览与导出共用 `src/frame-document.ts` 和 `src/frame-runtime.ts`。打开时从源码初始状态运行，不序列化当前 Signals 值；HTTPS 组件、样式、图片和字体仍从原地址加载，只有不依赖外部资源的页面可完整离线运行。生成文件时可取消，保存框打开后以保存框的确认/取消结果为准。
 
-PDF/PNG 使用 Yuri 的独立 GSAPI `yuri.exportPDF` / `yuri.exportLongImage`，通过官方 `Contract.define` / `ctx.use` 获取当前设备的 v1 活动能力，分别控制对应菜单项；HTML 不依赖这两个能力。本地、远端和 Relay 连接使用相同判断。插件不含 main/Electron 导出代码。iframe 生成保留实时交互状态的自包含 HTML 快照，宿主负责原生 PDF/PNG 生成和保存。
+PDF/PNG 通过 `Contract.define` 和 `ctx.use` 分别获取 `yuri.exportPDF`、`yuri.exportLongImage` 的 v1 活动能力。本地、远端和 Relay 连接使用相同判断。设备声明 `livePreview: true` 时，iframe 只测量当前内容尺寸，宿主直接捕获已渲染的 WebView。插件无需重新读取跨域图片或字体。
 
-公开结构类型位于 `src/export-types.ts`，token 位于 `src/export-contract.ts`，不跨仓库导入。输入包含 `snapshot: { html, width, height }` 与 `filename`，PDF 支持 A4/Letter；选项包含 `signal` / `onProgress`，结果为 `saved` 或 `cancelled`，失败携带 `EXPORT_*` code。能力撤销/替换时取消对应任务，恢复后继续使用原 iframe。真实阶段及有总量的进度显示见[完整说明](packages/opencode2-plugin/README.md#导出报告)。
+公开结构类型位于 `src/export-types.ts`，token 位于 `src/export-contract.ts`。当前 WebView 使用 `snapshot: { live: true, element, width, height }`，旧宿主继续使用 `snapshot: { html, width, height }`。PDF 支持 A4/Letter。能力撤销或替换时取消对应任务，恢复后继续使用原 iframe。参见[完整说明](packages/opencode2-plugin/README.md#导出报告)。
 
 ### 目录
 

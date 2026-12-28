@@ -11,7 +11,7 @@
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["@eficy/opencode2-plugin@0.5.10"]
+  "plugins": ["@eficy/opencode2-plugin@0.5.11"]
 }
 ```
 
@@ -95,7 +95,7 @@ iframe 采用 `allow-scripts allow-forms`，不授予 same-origin 权限。`allo
 
 ## 导出报告
 
-提供 `yuri.previewActions` v1 的宿主负责操作区排版：移动端标题行、PC 右上角悬浮位置，与源码切换并排。插件注册当前 iframe 的 `element/capture/render`，`render(surface)` 的 PDF/PNG 点击回调通过 `surface.snapshot()` 获取该实例最新内容，所有导出任务都使用 `surface.signal`。卸载、源码切换和重试撤销按钮；两份预览互不串用快照或源码。未提供该契约时使用内联悬浮菜单。
+提供 `yuri.previewActions` v1 的宿主负责操作区排版。插件注册当前 iframe 的 `element/capture/render`，所有导出任务都使用 `surface.signal`。卸载、源码切换和重试撤销按钮，两份预览互不串用快照或源码。未提供该契约时使用内联悬浮菜单。
 
 入口仅显示 16px 下载图标，36px 触控区域采用淡黑半透明背景，无明显边框和强阴影；「导出」文字仅保留于本地化 aria-label/title。点击后才出现菜单，忙碌圆环与成功小勾号均在入口原位显示。
 
@@ -107,9 +107,9 @@ PDF/PNG 的契约独立判断 `active` 且 `value.version === 1`，不可用时�
 
 HTML 打开时从源码初始状态运行，不序列化已有 Signals 值。HTTPS 组件、CSS、图片和字体保留原 URL，加载它们仍需网络与 CORS；仅内置依赖的页面可离线运行。文件通过 SDK `ctx.system.save({ name, content })` 保存，桌面端弹保存框，网页端下载。生成文档前可以取消；保存框打开后由保存框确认或取消，SDK 返回的布尔值决定最终状态。
 
-结构类型在 `src/export-types.ts` 中维护，契约声明在 `src/export-contract.ts`。公开输入为 `{ snapshot: { html, width, height }, filename }`；PDF 另有可选 `pageSize: 'a4' | 'letter'`，当前按钮使用 A4。每个能力提供 `version: 1`、各自的 `limits` 和各自的方法 `exportPDF` / `exportLongImage`，调用选项为 `{ signal, onProgress }`。插件按能力限制检查 HTML UTF-8 字节、宽高和像素总数；宿主仍独立执行资源及安全校验。
+结构类型在 `src/export-types.ts` 中维护，契约声明在 `src/export-contract.ts`。设备提供 `livePreview: true` 时传入 `{ snapshot: { live: true, element, width, height }, filename }`。iframe 只测量当前内容尺寸并记录滚动位置。宿主直接截取当前 WebView，完成后恢复布局和滚动。像素上限为 `limits.maxLivePixels ?? limits.maxPixels`。PDF 可选 `pageSize: 'a4' | 'letter'`，当前按钮使用 A4。调用选项为 `{ signal, onProgress }`。
 
-快照在 iframe 内通过 `html-to-image` 收集 DOM、计算样式、字体和图片（含 canvas 数据），将 SVG 的 foreignObject 内容转换为静态自包含 HTML，补齐序列化后的表单状态，再交给宿主。宿主原生导出页禁用脚本、外部网络和导航。插件不执行报告源码的第二次渲染，不生成最终 PDF/PNG；HTML 文件保存及浏览器下载由 SDK 处理。
+旧宿主使用 `{ snapshot: { html, width, height }, filename }`。iframe 通过 `html-to-image` 收集 DOM、计算样式、字体和图片，生成静态 HTML。此路径需要图片和字体允许跨域读取。
 
 导出进行中仅显示双 circle 圆环与中央取消图标；真实阶段通过读屏状态播报。仅当存在有效 `completed` 与正数 `total` 时显示确定进度（百分比供读屏），其余阶段旋转而不估算，并尊重减少动画偏好。方法完成返回 `{ status: 'saved' | 'cancelled' }`，以原生终态为准：保存已经提交后收到取消请求仍短暂显示成功勾号，原生确认取消才播报取消；已销毁工具栏不更新终态。失败 reject 携带 `EXPORT_*` code；`EXPORT_ABORTED` 显示取消，其他错误显示精简失败提示，详细错误通过官方 `{{error}}` 插值保留在 title 和 aria-live 中，可重新打开菜单重试。取消后的迟到进度不更新界面。
 

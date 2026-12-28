@@ -101,7 +101,8 @@ const blob = (text: string) => {
   return url;
 };
 const revoke = (url: string) => { URL.revokeObjectURL(url); urls.delete(url); };
-async function snapshotPreview(id: string) {
+let liveScroll: { id: string; restore(): void } | undefined;
+async function snapshotPreview(id: string, live: boolean) {
   if (snapshotJob || !hasContent || rootElement.getAttribute('aria-busy') === 'true' || !errorElement.hidden) {
     notify('snapshot-error', { requestId: id, error: 'Wait for the preview to finish rendering before exporting.' });
     return;
@@ -109,6 +110,27 @@ async function snapshotPreview(id: string) {
   const controller = new AbortController();
   snapshotJob = { id, controller };
   try {
+    if (live) {
+      await document.fonts.ready;
+      controller.signal.throwIfAborted();
+      const x = window.scrollX, y = window.scrollY;
+      const style = document.createElement('style');
+      // The outer WebView owns scrolling during capture. Reserve the original
+      // content width even on desktops with non-overlay scrollbars.
+      style.textContent = `html { width:${document.documentElement.clientWidth}px!important; overflow:hidden!important; scroll-behavior:auto!important }`;
+      liveScroll = { id, restore() {
+        style.remove();
+        window.scrollTo({ left: x, top: y, behavior: 'instant' });
+        liveScroll = undefined;
+      } };
+      document.head.append(style);
+      window.scrollTo({ left: 0, top: 0, behavior: 'instant' });
+      const rect = rootElement.getBoundingClientRect();
+      const width = Math.ceil(Math.max(rootElement.scrollWidth, rect.width));
+      const height = Math.ceil(Math.max(rootElement.scrollHeight, rect.height));
+      notify('snapshot-result', { requestId: id, revision, snapshot: { live: true, width, height } });
+      return;
+    }
     if (!snapshotModule) {
       const url = blob(payload.snapshot);
       snapshotModule = import(/* @vite-ignore */ url).finally(() => revoke(url));
@@ -251,14 +273,19 @@ function receive(event: MessageEvent) {
   if (!data || data.protocol !== 'eficy-preview' || data.frameId !== payload.frameId) return;
   if (data.type === 'dispose') { cleanup(); notify('disposed'); return; }
   if (data.type === 'link-error' && typeof data.error === 'string') { showError(data.error); return; }
+  if ((data.type === 'snapshot-cancel' || (data.type === 'restore-scroll' && data.revision === revision)) && liveScroll && data.requestId === liveScroll.id) {
+    liveScroll.restore();
+    return;
+  }
   if (data.type === 'snapshot-cancel' && data.requestId === snapshotJob?.id) { snapshotJob?.controller.abort(); return; }
   if (data.type === 'snapshot' && typeof data.requestId === 'string' && data.revision === revision) {
-    void snapshotPreview(data.requestId);
+    void snapshotPreview(data.requestId, data.live === true);
     return;
   }
   if (data.type !== 'update' || typeof data.source !== 'string' || !Number.isSafeInteger(data.revision) || data.revision <= revision) return;
   if (data.source === previousSource && data.source === successfulSource && errorElement.hidden) return;
   revision = data.revision;
+  liveScroll?.restore();
   snapshotJob?.controller.abort();
   for (const cancel of pendingStyles) cancel();
   for (const link of pendingSheets) link.remove();

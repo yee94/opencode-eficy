@@ -23,6 +23,21 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 describe('opaque preview frame lifecycle', () => {
+  it('measures a live frame without HTML and restores its scroll only once', async () => {
+    vi.useFakeTimers();
+    const { frame, post, receive } = setup();
+    frame.update('report'); receive('ready');
+    receive('status', { data: { revision: 1, status: 'committed' } });
+    const pending = frame.measure(vi.fn(), new AbortController().signal);
+    const { requestId, live } = post.mock.calls.at(-1)![0];
+    expect(live).toBe(true);
+    const snapshot = { live: true, width: 1137, height: 7481 };
+    receive('snapshot-result', { data: { requestId, revision: 1, snapshot } });
+    const measured = await pending;
+    expect(measured.snapshot).toEqual({ ...snapshot, element: frame.element });
+    measured.restore(); measured.restore();
+    expect(post.mock.calls.filter(([v]) => v.type === 'restore-scroll')).toHaveLength(1);
+  });
   it('exports only the latest rendered source as a standalone runtime document', () => {
     vi.useFakeTimers();
     const { frame, receive } = setup({ theme: 'light' });

@@ -1,5 +1,5 @@
 import { isLocalFileLink } from './file-links';
-import type { ExportProgress, ViewExportSnapshot } from './export-types';
+import type { ExportProgress, LivePreview, ViewExportSnapshot } from './export-types';
 import { defaultLoadingText, previewDocument } from './frame-document';
 import type { defaultErrorText } from './loading';
 
@@ -10,6 +10,7 @@ export function createPreviewFrame(options: { version?: string; theme?: 'light' 
   element: HTMLIFrameElement;
   update(source: string): void;
   snapshot(progress: (value: ExportProgress) => void, signal?: AbortSignal): Promise<ViewExportSnapshot>;
+  measure(progress: (value: ExportProgress) => void, signal: AbortSignal): Promise<{ snapshot: LivePreview; restore(): void; signal: AbortSignal }>;
   exportHTML(title: string): string;
   dispose(): void;
 } {
@@ -23,8 +24,10 @@ export function createPreviewFrame(options: { version?: string; theme?: 'light' 
   let revision = 0;
   let disposalTimer: ReturnType<typeof setTimeout> | undefined;
   let restartPaint: number | undefined;
-  let pending: { id: string; progress: (value: ExportProgress) => void; resolve: (snapshot: ViewExportSnapshot) => void; reject: (error: Error) => void } | undefined;
+  let liveJob: AbortController | undefined;
+  let pending: { id: string; live: boolean; progress: (value: ExportProgress) => void; resolve: (snapshot: ViewExportSnapshot | LivePreview) => void; reject: (error: Error) => void } | undefined;
   const cancelSnapshot = (error: Error = new DOMException('Export cancelled.', 'AbortError')) => {
+    liveJob?.abort();
     if (!pending) return;
     element.contentWindow?.postMessage({ protocol: 'eficy-preview', frameId, type: 'snapshot-cancel', requestId: pending.id }, '*');
     pending.reject(error);
@@ -83,10 +86,13 @@ export function createPreviewFrame(options: { version?: string; theme?: 'light' 
       }
       if (message.type === 'snapshot-result') {
         const snapshot = message.snapshot;
-        if (snapshot && typeof snapshot.html === 'string' && snapshot.html.length > 0
+        if (pending.live && message.revision === revision && snapshot?.live === true && Number.isSafeInteger(snapshot.width)
+          && snapshot.width > 0 && Number.isSafeInteger(snapshot.height) && snapshot.height > 0) {
+          pending.resolve({ live: true, element, width: snapshot.width, height: snapshot.height });
+        } else if (!pending.live && snapshot && typeof snapshot.html === 'string' && snapshot.html.length > 0
           && Number.isFinite(snapshot.width) && snapshot.width > 0 && Number.isFinite(snapshot.height) && snapshot.height > 0) {
           pending.resolve({ html: snapshot.html, width: snapshot.width, height: snapshot.height });
-        } else pending.reject(new Error('Invalid report snapshot.'));
+        } else cancelSnapshot(new Error('Invalid report snapshot.'));
       }
       if (message.type === 'snapshot-error' && typeof message.error === 'string') pending.reject(new Error(message.error));
       return;
@@ -113,6 +119,25 @@ export function createPreviewFrame(options: { version?: string; theme?: 'light' 
   const loadingText = options.loadingText ?? defaultLoadingText;
   const documentSource = () => previewDocument({ frameId, theme: options.theme, loadingText, errorText: options.errorText });
   element.srcdoc = documentSource();
+  function requestSnapshot(id: string, live: false, progress: (value: ExportProgress) => void, signal?: AbortSignal): Promise<ViewExportSnapshot>;
+  function requestSnapshot(id: string, live: true, progress: (value: ExportProgress) => void, signal: AbortSignal): Promise<LivePreview>;
+  function requestSnapshot(id: string, live: boolean, progress: (value: ExportProgress) => void, signal?: AbortSignal): Promise<ViewExportSnapshot | LivePreview> {
+    if (disposed || !rendered) return Promise.reject(new Error('Wait for the preview to finish rendering before exporting.'));
+    if (pending || liveJob) return Promise.reject(new Error('An export is already running.'));
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    return new Promise((resolve, reject) => {
+      const abort = () => cancelSnapshot();
+      const timer = setTimeout(() => cancelSnapshot(new Error('Export timed out. Check external images and fonts, then retry.')), 120000);
+      const cleanup = () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); pending = undefined; };
+      pending = {
+        id, progress, live,
+        resolve: snapshot => { cleanup(); resolve(snapshot); },
+        reject: error => { cleanup(); reject(error); },
+      };
+      signal?.addEventListener('abort', abort, { once: true });
+      element.contentWindow?.postMessage({ protocol: 'eficy-preview', frameId, type: 'snapshot', requestId: id, revision, live }, '*');
+    });
+  }
   return {
     element,
     exportHTML(title) {
@@ -128,22 +153,18 @@ export function createPreviewFrame(options: { version?: string; theme?: 'light' 
       if (ready) send('update');
     },
     snapshot(progress, signal) {
-      if (disposed || !rendered) return Promise.reject(new Error('Wait for the preview to finish rendering before exporting.'));
-      if (pending) return Promise.reject(new Error('An export is already running.'));
-      if (signal?.aborted) return Promise.reject(signal.reason);
-      return new Promise((resolve, reject) => {
-        const id = crypto.randomUUID();
-        const abort = () => cancelSnapshot();
-        const timer = setTimeout(() => cancelSnapshot(new Error('Export timed out. Check external images and fonts, then retry.')), 120000);
-        const cleanup = () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); pending = undefined; };
-        pending = {
-          id, progress,
-          resolve: snapshot => { cleanup(); resolve(snapshot); },
-          reject: error => { cleanup(); reject(error); },
-        };
-        signal?.addEventListener('abort', abort, { once: true });
-        element.contentWindow?.postMessage({ protocol: 'eficy-preview', frameId, type: 'snapshot', requestId: id, revision }, '*');
-      });
+      return requestSnapshot(crypto.randomUUID(), false, progress, signal);
+    },
+    async measure(progress, signal) {
+      const id = crypto.randomUUID(), version = revision;
+      const snapshot = await requestSnapshot(id, true, progress, signal);
+      if (version !== revision || disposed) throw new DOMException('Export cancelled.', 'AbortError');
+      const job = liveJob = new AbortController();
+      return { snapshot, signal: job.signal, restore() {
+        if (liveJob !== job) return;
+        liveJob = undefined;
+        if (!disposed && version === revision) element.contentWindow?.postMessage({ protocol: 'eficy-preview', frameId, type: 'restore-scroll', requestId: id, revision }, '*');
+      } };
     },
     dispose() {
       if (disposed) return;
